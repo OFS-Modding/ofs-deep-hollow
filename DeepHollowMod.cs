@@ -7,6 +7,8 @@ public sealed class DeepHollowMod : IOFSMod
 {
     public const string SiteRootName = "OFS Deep Hollow Site";
     public static readonly UnityVector3 SiteArrival = new(4000f, 52f, 4030f);
+    private const string AcquireMiningFieldTopic = "deep-hollow/mining-field/acquire";
+    private const string ReleaseMiningFieldTopic = "deep-hollow/mining-field/release";
 
     private readonly List<IDisposable> _resources = [];
     private readonly List<UnityObject> _objects = [];
@@ -26,11 +28,19 @@ public sealed class DeepHollowMod : IOFSMod
     private int _waitLogFrames;
     private bool _loadCompleted;
     private int _visualRefreshFrames;
+    private readonly HashSet<string> _miningFieldLeases = new(StringComparer.Ordinal);
+    private bool _playerInside;
 
     public void Load(IModContext context)
     {
         _context = context;
         context.Events.LoadCompleted += OnLoadCompleted;
+        _resources.Add(context.Messages.Subscribe(
+            AcquireMiningFieldTopic,
+            message => SetMiningFieldLease(message.SenderModId, acquire: true)));
+        _resources.Add(context.Messages.Subscribe(
+            ReleaseMiningFieldTopic,
+            message => SetMiningFieldLease(message.SenderModId, acquire: false)));
         _resources.Add(context.Mechanics.Register(new MechanicDefinition(
             "deep-hollow-bootstrap",
             _ => Update())));
@@ -103,6 +113,13 @@ public sealed class DeepHollowMod : IOFSMod
         if (_visualRefreshFrames > 0 && --_visualRefreshFrames == 0)
         {
             RefreshSiteVisuals();
+        }
+        if (_initialized && _loadCompleted && _miningFieldLeases.Count > 0 &&
+            _spawner is not { IsAlive: true })
+        {
+            StartMiningField();
+            MatchSiteLayerToMiningNodes();
+            _context?.Log.Info($"DEEP_HOLLOW_FIELD_ACQUIRED: leases={_miningFieldLeases.Count}.");
         }
     }
 
@@ -305,6 +322,7 @@ public sealed class DeepHollowMod : IOFSMod
         }
         _returnPosition = player.Transform.Position;
         _returnRotation = player.Transform.Rotation;
+        _playerInside = true;
         player.IsInDigsite = true;
         player.Teleport(SiteArrival, UnityQuaternion.Identity);
         _visualRefreshFrames = 3;
@@ -363,12 +381,28 @@ public sealed class DeepHollowMod : IOFSMod
     private void ExitSite()
     {
         if (_context?.Players.Local is not { } player) return;
+        _playerInside = false;
         player.IsInDigsite = false;
         player.Teleport(
             new UnityVector3(_returnPosition.X, _returnPosition.Y + 0.25f, _returnPosition.Z),
             _returnRotation);
-        StopMiningField();
+        if (_miningFieldLeases.Count == 0) StopMiningField();
         _context.Log.Info("DEEP_HOLLOW_EXITED: vanilla mining field restored.");
+    }
+
+    private void SetMiningFieldLease(string ownerId, bool acquire)
+    {
+        if (acquire)
+        {
+            _miningFieldLeases.Add(ownerId);
+            return;
+        }
+        _miningFieldLeases.Remove(ownerId);
+        if (_miningFieldLeases.Count == 0 && !_playerInside)
+        {
+            StopMiningField();
+            _context?.Log.Info("DEEP_HOLLOW_FIELD_RELEASED: no onsite operation is using the field.");
+        }
     }
 
     private IModMaterial CreateMaterial(string name, UnityColor color, bool unlit = false)

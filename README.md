@@ -13,6 +13,12 @@ then restores that object before returning to the Factory. Multiplayer is
 intentionally disabled until ownership and replication have been tested with
 multiple clients.
 
+Dependent mods can acquire the mining field through the process-local
+`deep-hollow/mining-field/acquire` message and release it with
+`deep-hollow/mining-field/release`. Leases are keyed by sender mod ID, are
+idempotent, and keep the server-authoritative nodes alive without teleporting
+the local player.
+
 ## Build
 
 ```powershell
