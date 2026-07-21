@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ofs.deep-hollow",
   "name": "Deep Hollow",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Adds a new underground mining site with physical vanilla ore nodes.",
   "author": "OFS-Modding contributors",
   "assembly": "OFS.DeepHollow.dll",
