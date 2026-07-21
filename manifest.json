@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "ofs.deep-hollow",
+  "name": "Deep Hollow",
+  "version": "0.1.0",
+  "description": "Adds a new underground mining site with physical vanilla ore nodes.",
+  "author": "OFS-Modding contributors",
+  "assembly": "OFS.DeepHollow.dll",
+  "entryPoint": "OFS.DeepHollow.DeepHollowMod",
+  "sdkVersion": "0.2.4",
+  "dependencies": [],
+  "capabilities": [
+    "content.items.read",
+    "content.mining.write",
+    "input.keyboard",
+    "interactions.register",
+    "network.server",
+    "physics.runtime",
+    "players.teleport",
+    "world.local"
+  ],
+  "multiplayer": "incompatible"
+}
