@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using OFS.Sdk;
 
 namespace OFS.DeepHollow;
@@ -24,6 +25,7 @@ public sealed class DeepHollowMod : IOFSMod
     private bool _enterRequested;
     private int _waitLogFrames;
     private bool _loadCompleted;
+    private int _visualRefreshFrames;
 
     public void Load(IModContext context)
     {
@@ -98,12 +100,17 @@ public sealed class DeepHollowMod : IOFSMod
         {
             EnterSite();
         }
+        if (_visualRefreshFrames > 0 && --_visualRefreshFrames == 0)
+        {
+            RefreshSiteVisuals();
+        }
     }
 
     private void BuildSite(IPlayer player)
     {
         var context = _context!;
         _siteRoot = context.Unity.CreateGameObject(SiteRootName);
+        context.Unity.DontDestroyOnLoad(_siteRoot);
         _objects.Add(_siteRoot);
 
         var rock = CreateMaterial(
@@ -114,18 +121,16 @@ public sealed class DeepHollowMod : IOFSMod
             "Deep Hollow Safety", new UnityColor(0.92f, 0.32f, 0.035f, 1f), unlit: true);
         var oreGlow = CreateMaterial(
             "Deep Hollow Ore Glow", new UnityColor(0.08f, 0.72f, 0.9f, 1f), unlit: true);
-        var cube = context.Assets.CreateMesh("Deep Hollow Cube", CubeGeometry());
-        var inwardCube = context.Assets.CreateMesh(
-            "Deep Hollow Inward Cube", CubeGeometry(invertFaces: true));
+        var cube = context.Assets.CreateMesh(
+            "Deep Hollow Cube", CubeGeometry(), uploadMeshData: true);
         _resources.Add(cube);
-        _resources.Add(inwardCube);
 
-        AddBlock("Floor", new(4000f, 49.5f, 3999f), new(30f, 1f, 68f), rock, inwardCube, true);
-        AddBlock("Left Wall", new(3985f, 54f, 3999f), new(1.5f, 10f, 68f), rock, inwardCube, true);
-        AddBlock("Right Wall", new(4015f, 54f, 3999f), new(1.5f, 10f, 68f), rock, inwardCube, true);
-        AddBlock("Back Wall", new(4000f, 54f, 4033f), new(30f, 10f, 1.5f), rock, inwardCube, true);
-        AddBlock("Ceiling", new(4000f, 59f, 3999f), new(30f, 1f, 68f), rock, inwardCube, true);
-        AddBlock("Front Wall", new(4000f, 54f, 3965f), new(30f, 10f, 1.2f), rock, inwardCube, true);
+        AddBlock("Floor", new(4000f, 49.5f, 3999f), new(30f, 1f, 68f), rock, cube, true);
+        AddBlock("Left Wall", new(3985f, 54f, 3999f), new(1.5f, 10f, 68f), rock, cube, true);
+        AddBlock("Right Wall", new(4015f, 54f, 3999f), new(1.5f, 10f, 68f), rock, cube, true);
+        AddBlock("Back Wall", new(4000f, 54f, 4033f), new(30f, 10f, 1.5f), rock, cube, true);
+        AddBlock("Ceiling", new(4000f, 59f, 3999f), new(30f, 1f, 68f), rock, cube, true);
+        AddBlock("Front Wall", new(4000f, 54f, 3965f), new(30f, 10f, 1.2f), rock, cube, true);
 
         for (var z = 3972f; z <= 4028f; z += 8f)
         {
@@ -290,6 +295,7 @@ public sealed class DeepHollowMod : IOFSMod
         try
         {
             StartMiningField();
+            MatchSiteLayerToMiningNodes();
         }
         catch (Exception exception)
         {
@@ -301,8 +307,51 @@ public sealed class DeepHollowMod : IOFSMod
         _returnRotation = player.Transform.Rotation;
         player.IsInDigsite = true;
         player.Teleport(SiteArrival, UnityQuaternion.Identity);
+        _visualRefreshFrames = 3;
         _context.Log.Info(
-            $"DEEP_HOLLOW_ENTERED: geometry={_objects.Count}, rules={_spawner?.Rules.Count ?? 0}.");
+            $"DEEP_HOLLOW_ENTERED: geometry={_objects.Count}, rules={_spawner?.Rules.Count ?? 0}, " +
+            $"rootActive={!_context.Unity.FindActiveGameObject(SiteRootName).IsNull}, " +
+            $"meshBindings={_context.Assets.ActiveMeshBindings.Count}, " +
+            $"materialBindings={_context.Assets.ActiveRendererBindings.Count}.");
+    }
+
+    private void RefreshSiteVisuals()
+    {
+        if (_context is null || _siteRoot.IsNull) return;
+        _context.Unity.SetActive(_siteRoot, false);
+        _context.Unity.SetActive(_siteRoot, true);
+        _context.Log.Info(
+            $"DEEP_HOLLOW_VISUALS_REFRESHED: meshBindings={_context.Assets.ActiveMeshBindings.Count}, " +
+            $"materialBindings={_context.Assets.ActiveRendererBindings.Count}.");
+    }
+
+    private void MatchSiteLayerToMiningNodes()
+    {
+        var context = _context!;
+        var siteNode = context.Content.MiningNodes.GetLoaded()
+            .FirstOrDefault(node =>
+            {
+                var position = context.Unity.GetTransform(node.GameObject).Position;
+                return Math.Abs(position.X - 4000f) < 24f &&
+                       Math.Abs(position.Z - 3999f) < 42f;
+            });
+        if (siteNode is null) return;
+
+        // The digsite camera excludes Unity's Default layer on one of its camera stacks.
+        var api = context.UnsafeIl2Cpp;
+        var gameObjectClass = api.FindClass(
+            "UnityEngine.CoreModule.dll", "UnityEngine", "GameObject");
+        if (gameObjectClass == 0) return;
+        var getLayer = api.FindMethod(gameObjectClass, "get_layer", 0);
+        var setLayer = api.FindMethod(gameObjectClass, "set_layer", 1);
+        if (getLayer == 0 || setLayer == 0) return;
+        var boxedLayer = api.Invoke(getLayer, siteNode.GameObject.Pointer);
+        var layerData = api.Unbox(boxedLayer);
+        if (layerData == 0) return;
+        var layer = Marshal.ReadInt32(layerData);
+        foreach (var instance in _objects.Where(instance => !instance.IsNull))
+            _ = api.Invoke(setLayer, instance.Pointer, Il2CppArgument.FromInt32(layer));
+        context.Log.Info($"DEEP_HOLLOW_LAYER_READY: matched mining-node layer {layer}.");
     }
 
     private void OnLoadCompleted(SaveEvent _)
@@ -356,29 +405,27 @@ public sealed class DeepHollowMod : IOFSMod
         return block;
     }
 
-    private static ModMeshGeometry CubeGeometry(bool invertFaces = false)
+    private static ModMeshGeometry CubeGeometry()
     {
         UnityVector3[] vertices =
         [
             new(-.5f,-.5f,-.5f), new(.5f,-.5f,-.5f), new(.5f,.5f,-.5f), new(-.5f,.5f,-.5f),
-            new(-.5f,-.5f,.5f), new(.5f,-.5f,.5f), new(.5f,.5f,.5f), new(-.5f,.5f,.5f)
+            new(-.5f,-.5f,.5f), new(.5f,-.5f,.5f), new(.5f,.5f,.5f), new(-.5f,.5f,.5f),
+            new(-.49f,-.49f,-.49f), new(.49f,-.49f,-.49f), new(.49f,.49f,-.49f), new(-.49f,.49f,-.49f),
+            new(-.49f,-.49f,.49f), new(.49f,-.49f,.49f), new(.49f,.49f,.49f), new(-.49f,.49f,.49f)
         ];
         int[] front =
         [
             0,2,1, 0,3,2, 1,2,6, 1,6,5, 5,6,7, 5,7,4,
             4,7,3, 4,3,0, 3,7,6, 3,6,2, 4,0,1, 4,1,5
         ];
-        if (!invertFaces)
-        {
-            return new ModMeshGeometry(vertices, [new ModSubMeshDefinition(front)]);
-        }
-
-        var indices = new int[front.Length];
+        var indices = new int[front.Length * 2];
+        Array.Copy(front, indices, front.Length);
         for (var index = 0; index < front.Length; index += 3)
         {
-            indices[index] = front[index];
-            indices[index + 1] = front[index + 2];
-            indices[index + 2] = front[index + 1];
+            indices[front.Length + index] = front[index] + 8;
+            indices[front.Length + index + 1] = front[index + 2] + 8;
+            indices[front.Length + index + 2] = front[index + 1] + 8;
         }
         return new ModMeshGeometry(vertices, [new ModSubMeshDefinition(indices)]);
     }
