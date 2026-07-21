@@ -5,7 +5,7 @@ namespace OFS.DeepHollow;
 public sealed class DeepHollowMod : IOFSMod
 {
     public const string SiteRootName = "OFS Deep Hollow Site";
-    public static readonly UnityVector3 SiteArrival = new(4000f, 52f, 3968f);
+    public static readonly UnityVector3 SiteArrival = new(4000f, 52f, 4030f);
 
     private readonly List<IDisposable> _resources = [];
     private readonly List<UnityObject> _objects = [];
@@ -115,14 +115,17 @@ public sealed class DeepHollowMod : IOFSMod
         var oreGlow = CreateMaterial(
             "Deep Hollow Ore Glow", new UnityColor(0.08f, 0.72f, 0.9f, 1f), unlit: true);
         var cube = context.Assets.CreateMesh("Deep Hollow Cube", CubeGeometry());
+        var inwardCube = context.Assets.CreateMesh(
+            "Deep Hollow Inward Cube", CubeGeometry(invertFaces: true));
         _resources.Add(cube);
+        _resources.Add(inwardCube);
 
-        AddBlock("Floor", new(4000f, 49.5f, 3999f), new(30f, 1f, 68f), rock, cube, true);
-        AddBlock("Left Wall", new(3985f, 54f, 3999f), new(1.5f, 10f, 68f), rock, cube, true);
-        AddBlock("Right Wall", new(4015f, 54f, 3999f), new(1.5f, 10f, 68f), rock, cube, true);
-        AddBlock("Back Wall", new(4000f, 54f, 4033f), new(30f, 10f, 1.5f), rock, cube, true);
-        AddBlock("Ceiling", new(4000f, 59f, 3999f), new(30f, 1f, 68f), rock, cube, true);
-        AddBlock("Front Wall", new(4000f, 54f, 3965f), new(30f, 10f, 1.2f), rock, cube, true);
+        AddBlock("Floor", new(4000f, 49.5f, 3999f), new(30f, 1f, 68f), rock, inwardCube, true);
+        AddBlock("Left Wall", new(3985f, 54f, 3999f), new(1.5f, 10f, 68f), rock, inwardCube, true);
+        AddBlock("Right Wall", new(4015f, 54f, 3999f), new(1.5f, 10f, 68f), rock, inwardCube, true);
+        AddBlock("Back Wall", new(4000f, 54f, 4033f), new(30f, 10f, 1.5f), rock, inwardCube, true);
+        AddBlock("Ceiling", new(4000f, 59f, 3999f), new(30f, 1f, 68f), rock, inwardCube, true);
+        AddBlock("Front Wall", new(4000f, 54f, 3965f), new(30f, 10f, 1.2f), rock, inwardCube, true);
 
         for (var z = 3972f; z <= 4028f; z += 8f)
         {
@@ -163,7 +166,7 @@ public sealed class DeepHollowMod : IOFSMod
 
         var exit = AddBlock(
             "Deep Hollow Return",
-            new(3992.5f, 51.5f, 3967f),
+            new(3992.5f, 51.5f, 4031f),
             new(1.2f, 3f, 1.2f),
             safety,
             cube,
@@ -297,7 +300,9 @@ public sealed class DeepHollowMod : IOFSMod
         _returnPosition = player.Transform.Position;
         _returnRotation = player.Transform.Rotation;
         player.IsInDigsite = true;
-        player.Teleport(SiteArrival, new UnityQuaternion(0f, 1f, 0f, 0f));
+        player.Teleport(SiteArrival, UnityQuaternion.Identity);
+        _context.Log.Info(
+            $"DEEP_HOLLOW_ENTERED: geometry={_objects.Count}, rules={_spawner?.Rules.Count ?? 0}.");
     }
 
     private void OnLoadCompleted(SaveEvent _)
@@ -314,6 +319,7 @@ public sealed class DeepHollowMod : IOFSMod
             new UnityVector3(_returnPosition.X, _returnPosition.Y + 0.25f, _returnPosition.Z),
             _returnRotation);
         StopMiningField();
+        _context.Log.Info("DEEP_HOLLOW_EXITED: vanilla mining field restored.");
     }
 
     private IModMaterial CreateMaterial(string name, UnityColor color, bool unlit = false)
@@ -322,7 +328,6 @@ public sealed class DeepHollowMod : IOFSMod
             unlit ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Lit", name);
         if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
         else if (material.HasProperty("_Color")) material.SetColor("_Color", color);
-        if (material.HasProperty("_Cull")) material.SetFloat("_Cull", 0f);
         _resources.Add(material);
         return material;
     }
@@ -351,7 +356,7 @@ public sealed class DeepHollowMod : IOFSMod
         return block;
     }
 
-    private static ModMeshGeometry CubeGeometry()
+    private static ModMeshGeometry CubeGeometry(bool invertFaces = false)
     {
         UnityVector3[] vertices =
         [
@@ -363,13 +368,17 @@ public sealed class DeepHollowMod : IOFSMod
             0,2,1, 0,3,2, 1,2,6, 1,6,5, 5,6,7, 5,7,4,
             4,7,3, 4,3,0, 3,7,6, 3,6,2, 4,0,1, 4,1,5
         ];
-        var indices = new int[front.Length * 2];
-        Array.Copy(front, indices, front.Length);
+        if (!invertFaces)
+        {
+            return new ModMeshGeometry(vertices, [new ModSubMeshDefinition(front)]);
+        }
+
+        var indices = new int[front.Length];
         for (var index = 0; index < front.Length; index += 3)
         {
-            indices[front.Length + index] = front[index];
-            indices[front.Length + index + 1] = front[index + 2];
-            indices[front.Length + index + 2] = front[index + 1];
+            indices[index] = front[index];
+            indices[index + 1] = front[index + 2];
+            indices[index + 2] = front[index + 1];
         }
         return new ModMeshGeometry(vertices, [new ModSubMeshDefinition(indices)]);
     }
